@@ -297,3 +297,27 @@ def test_cookie_attributes(store):
 
     with pytest.raises(ValueError):
         manager.cookie('test', samesite='unknown')
+
+
+def test_TTL_warning(store, caplog):
+    SignedCookieManager(store, secret='mysecret')
+    SignedCookieManager(store, secret='mysecret', TTL=600)
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize('TTL', [0, None])
+def test_no_TTL_warning(store, caplog, TTL):
+    manager = SignedCookieManager(store, secret='mysecret', TTL=TTL)
+    record, = caplog.records
+    assert record.name == 'http_session.cookie'
+    assert record.levelname == 'WARNING'
+    assert f'SignedCookieManager created with TTL={TTL}' in (
+        record.getMessage())
+    assert 'never expire' in record.getMessage()
+
+    # The configuration is accepted.
+    with freeze_time('2021-10-29 19:00:00'):
+        cookie = manager.cookie('test')
+        assert 'Expires' not in cookie
+    with freeze_time('2031-10-29 19:00:00'):
+        assert manager.get_id(cookie) == 'test'

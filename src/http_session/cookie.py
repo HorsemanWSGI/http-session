@@ -1,4 +1,5 @@
 import uuid
+import logging
 import secrets
 import typing as t
 import hashlib
@@ -9,6 +10,9 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 from .meta import Store
 from .session import Session, SessionFactory
+
+
+logger = logging.getLogger(__name__)
 
 
 Environ = t.Dict[str, t.Any]
@@ -40,6 +44,11 @@ class SignedCookieManager:
                  TTL: t.Optional[int] = 300,  # lifespan in seconds.
                  cookie_name: str = 'sid',
                  session_factory: SessionFactory = Session) -> None:
+        if not TTL:
+            logger.warning(
+                '%s created with TTL=%r: the signature of the cookies will '
+                'never expire. A stolen cookie stays valid as long as its '
+                'session exists in the store.', type(self).__name__, TTL)
         self.store = store
         self.TTL = TTL
         self.cookie_name = cookie_name
