@@ -4,7 +4,7 @@ import uuid
 import pytest
 import hashlib
 from email.utils import parsedate_to_datetime
-from http_session.cookie import SignedCookieManager
+from http_session.cookie import SameSite, SignedCookieManager
 from http_session.session import Session
 from unittest.mock import patch
 from itsdangerous.exc import SignatureExpired
@@ -200,3 +200,100 @@ def test_cookie_expiration_is_gmt(store, server_timezone):
     expires = re.search(r'Expires=([^;]+)', cookie).group(1)
     timestamp = parsedate_to_datetime(expires).timestamp()
     assert before + 300 <= timestamp <= after + 300
+
+
+def test_get_existing_session(store):
+    store.set('test', {'name': 'John'})
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    session = manager.get_session(manager.cookie('test'))
+    assert session.sid == 'test'
+    assert session.new is False
+    assert session.data == {'name': 'John'}
+
+
+@pytest.mark.parametrize('cookie', ['', 'other=value'])
+def test_session_cookie_not_found(store, cookie):
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    assert manager.get_id(cookie) is None
+    assert manager.get_session(cookie).new is True
+
+
+def test_session_cookie_among_others(store):
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    signed = manager.sign_id('test')
+    assert manager.get_id(f'lang=fr; sid={signed}; theme=dark') == 'test'
+
+
+def test_custom_cookie_name(store):
+    manager = SignedCookieManager(
+        store, secret='mysecret', salt="pepper", cookie_name='custom')
+    cookie = manager.cookie('test')
+    assert cookie.startswith('custom=test.')
+    assert manager.get_id(cookie) == 'test'
+
+    signed = manager.sign_id('test')
+    assert manager.get_id(f'sid={signed}') is None
+
+
+@pytest.mark.parametrize('params', [
+    {'secret': 'another secret', 'salt': 'pepper'},
+    {'secret': 'mysecret', 'salt': 'another salt'},
+    {'secret': 'mysecret', 'salt': 'pepper', 'digest': 'sha256'},
+])
+def test_foreign_signature(store, params):
+    """An id signed with different settings is not trusted.
+    """
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    foreigner = SignedCookieManager(store, **params)
+    cookie = foreigner.cookie('test')
+    assert foreigner.get_id(cookie) == 'test'
+    assert manager.get_id(cookie) is None
+
+
+def test_tampered_id(store):
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    signed = manager.sign_id('test')
+    forged = signed.replace('test', 'admin', 1)
+    assert manager.get_id(f'sid={forged}') is None
+
+
+def test_signature_without_TTL_does_not_expire(store):
+    manager = SignedCookieManager(
+        store, secret='mysecret', salt="pepper", TTL=None)
+    with freeze_time('2021-10-29 19:00:00'):
+        cookie = manager.cookie('test')
+    with freeze_time('2031-10-29 19:00:00'):
+        assert manager.get_id(cookie) == 'test'
+
+
+def test_session_factory(store):
+
+    class CustomSession(Session):
+        pass
+
+    manager = SignedCookieManager(
+        store, secret='mysecret', session_factory=CustomSession)
+
+    session = manager.get_session()
+    assert isinstance(session, CustomSession)
+    assert session.new is True
+
+    session = manager.get_session(manager.cookie('test'))
+    assert isinstance(session, CustomSession)
+    assert session.new is False
+
+
+def test_cookie_attributes(store):
+    manager = SignedCookieManager(
+        store, secret='mysecret', salt="pepper", TTL=None)
+    with freeze_time('2021-10-29 19:00:00'):
+        cookie = manager.cookie(
+            'test', path='/app', domain='example.com',
+            secure=False, samesite=SameSite.strict, httponly=True)
+    assert cookie == (
+        'sid=test.YXxEsA.O7ZKiljgyFx7xSSUgR69oZCbcf8; '
+        'Domain=example.com; Path=/app; HttpOnly; SameSite=Strict'
+    )
+
+    with pytest.raises(ValueError):
+        manager.cookie('test', samesite='unknown')

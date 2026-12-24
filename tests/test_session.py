@@ -5,6 +5,7 @@ HTTP Session based  Mapping type.
 The session object assumes that the data is presented as a mapping
 and handles it accordingly.
 """
+import pytest
 from http_session.session import Session
 
 
@@ -97,3 +98,69 @@ def test_session_clear(store):
     assert session.modified is True
     session.persist()
     assert store.get('a sid') == {}
+
+
+def test_session_mapping(store):
+    store.set('a sid', {'name': 'John', 'age': 42})
+    session = Session('a sid', store)
+
+    assert session['name'] == 'John'
+    assert len(session) == 2
+    assert 'name' in session
+    assert 'unknown' not in session
+    assert session.has_key('name') is True
+    assert session.has_key('unknown') is False
+    assert repr(session) == "{'name': 'John', 'age': 42}"
+    with pytest.raises(KeyError):
+        session['unknown']
+
+    # Reading is an access, not a modification
+    assert session.accessed is True
+    assert session.modified is False
+
+
+def test_session_deletion(store):
+    store.set('a sid', {'name': 'John', 'age': 42})
+    session = Session('a sid', store)
+
+    # A failed deletion is not a modification
+    with pytest.raises(KeyError):
+        del session['unknown']
+    assert session.modified is False
+
+    del session['name']
+    assert session.modified is True
+    assert session.data == {'age': 42}
+
+    # The store is only updated when persisting
+    assert store.get('a sid') == {'name': 'John', 'age': 42}
+    session.persist()
+    assert store.get('a sid') == {'age': 42}
+    assert session.modified is False
+
+
+def test_session_missing_from_store(store):
+    """The session is known by the client but the store has no data for it,
+    typically because it expired.
+    """
+    session = Session('a sid', store)
+    assert session.new is False
+    assert session.data == {}
+    assert list(store) == []
+
+
+def test_new_session_ignores_store(store):
+    store.set('a sid', {'name': 'John'})
+    session = Session('a sid', store, new=True)
+    assert session.data == {}
+
+
+def test_new_session_unmodified_persistence(store):
+    """A new session that was read but not modified is neither
+    written nor touched.
+    """
+    session = Session('a sid', store, new=True)
+    assert session.get('name') is None
+    session.persist()
+    assert list(store) == []
+    store.touch.assert_not_called()

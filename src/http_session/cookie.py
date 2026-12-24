@@ -89,7 +89,7 @@ class SignedCookieManager:
     def cookie(self,
                sid: str,
                path: str = "/",
-               domain: str = "localhost",
+               domain: t.Optional[str] = "localhost",
                secure: bool = True,
                samesite: t.Union[SameSite, str] = SameSite.lax,
                httponly: bool = False) -> str:
@@ -148,7 +148,13 @@ class SignedCookieManager:
                     session.persist()
                     # Prepare the cookie
                     path = environ['SCRIPT_NAME'] or '/'
-                    domain = environ['HTTP_HOST'].split(':', 1)[0]
+                    host = environ['HTTP_HOST']
+                    if host.startswith('['):
+                        # IPv6 address : no subdomain is possible. Without a
+                        # domain, the cookie is bound to the exact host.
+                        domain = None
+                    else:
+                        domain = host.split(':', 1)[0]
                     cookie = self.cookie(
                         session.sid,
                         path,
