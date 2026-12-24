@@ -10,10 +10,7 @@ from http_session.meta import Store
 
 def test_store_instance():
 
-    with pytest.raises(TypeError) as exc:
+    with pytest.raises(TypeError):
         Store()
 
-    assert str(exc.value) == (
-        "Can't instantiate abstract class Store with abstract "
-        "methods clear, delete, get, set"
-    )
+    assert Store.__abstractmethods__ == {'clear', 'delete', 'get', 'set'}
