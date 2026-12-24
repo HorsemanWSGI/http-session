@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "http_session"
-version = "0.2"
+version = "0.3"
 description = "Server-side session components."
 authors = [
     {name = "Souheil Chelfouh", email = "trollfot@gmail.com"},

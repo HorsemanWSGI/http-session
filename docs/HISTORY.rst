@@ -5,6 +5,7 @@ Changelog
 ----------------
 
 - Dropped support for Python 3.10 and older. Python 3.11 or newer is required.
+- small fixes : added time zone on expiration.
 
 0.2 (2021-11-08)
 ----------------
