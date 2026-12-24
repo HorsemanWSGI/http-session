@@ -11,39 +11,39 @@ class Session(t.Mapping[str, t.Any]):
     """
     _data: t.Optional[SessionData] = None  # Lazy loading
 
-    def __init__(self, sid: str, store: Store, new: bool = False):
+    def __init__(self, sid: str, store: Store, new: bool = False) -> None:
         self.sid = sid
         self.store = store
         self.new = new  # boolean : this is a new session.
         self._modified = False
 
-    def __getitem__(self, key: str):
+    def __getitem__(self, key: str) -> t.Any:
         return self.data[key]
 
-    def __setitem__(self, key: str, value: t.Any):
+    def __setitem__(self, key: str, value: t.Any) -> None:
         self.data[key] = value
         self._modified = True
 
-    def __delitem__(self, key: str):
+    def __delitem__(self, key: str) -> None:
         self.data.__delitem__(key)
         self._modified = True
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.data.__repr__()
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.data)
 
-    def __iter__(self):
+    def __iter__(self) -> t.Iterator[str]:
         return iter(self.data)
 
-    def __contains__(self, key: str):
+    def __contains__(self, key: object) -> bool:
         return key in self.data
 
-    def has_key(self, key: str):
+    def has_key(self, key: str) -> bool:
         return key in self.data
 
-    def get(self, key: str, default: t.Any = None):
+    def get(self, key: str, default: t.Any = None) -> t.Any:
         return self.data.get(key, default)
 
     @property
@@ -64,7 +64,7 @@ class Session(t.Mapping[str, t.Any]):
     def modified(self) -> bool:
         return self._modified
 
-    def save(self) -> t.NoReturn:
+    def save(self) -> None:
         """Mark as dirty to allow persistence.
         This is dramatically important to use that method to mark
         the session to be written. If this method is not called,
@@ -73,7 +73,7 @@ class Session(t.Mapping[str, t.Any]):
         """
         self._modified = True
 
-    def persist(self, force: bool = False) -> t.NoReturn:
+    def persist(self, force: bool = False) -> None:
         if force or (not force and self._modified):
             self.store.set(self.sid, self.data)
             self._modified = False
@@ -81,9 +81,10 @@ class Session(t.Mapping[str, t.Any]):
             # We are alive, please keep us that way.
             self.store.touch(self.sid)
 
-    def clear(self) -> t.NoReturn:
+    def clear(self) -> None:
         self.data.clear()
         self._modified = True
 
 
-SessionFactory = t.Callable[[str, Store, bool], Session]
+# Called as `factory(sid, store, new=...)`.
+SessionFactory = t.Callable[..., Session]

@@ -4,14 +4,19 @@ import typing as t
 import hashlib
 import itsdangerous
 from enum import Enum
-from biscuits import parse, Cookie
+from biscuits import parse, Cookie  # type: ignore[import-not-found]
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from .meta import Store
 from .session import Session, SessionFactory
 
 
-HashAlgorithm = Enum(
+Environ = t.Dict[str, t.Any]
+StartResponse = t.Callable[..., t.Callable[[bytes], t.Any]]
+WSGIApp = t.Callable[[Environ, StartResponse], t.Iterable[bytes]]
+
+
+HashAlgorithm = Enum(  # type: ignore[misc]
     'Algorithm', {
         name: getattr(hashlib, name)
         for name in hashlib.algorithms_guaranteed
@@ -31,10 +36,10 @@ class SignedCookieManager:
                  store: Store,
                  secret: str,
                  salt: t.Optional[str] = None,
-                 digest: str = HashAlgorithm.sha1.name,
+                 digest: str = HashAlgorithm.sha1.name,  # type: ignore[attr-defined]
                  TTL: t.Optional[int] = 300,  # lifespan in seconds.
                  cookie_name: str = 'sid',
-                 session_factory: SessionFactory = Session):
+                 session_factory: SessionFactory = Session) -> None:
         self.store = store
         self.TTL = TTL
         self.cookie_name = cookie_name
@@ -46,13 +51,13 @@ class SignedCookieManager:
             digest_method=HashAlgorithm[digest].value
         )
 
-    def generate_id(self):
+    def generate_id(self) -> str:
         return str(uuid.uuid4())
 
     def sign_id(self, sid: str) -> str:
         return str(self._signer.sign(sid), 'utf-8')
 
-    def verify_id(self, sid: str) -> bool:
+    def verify_id(self, sid: str) -> bytes:
         if self.TTL:
             return self._signer.unsign(sid, max_age=self.TTL)
         return self._signer.unsign(sid)
@@ -65,7 +70,7 @@ class SignedCookieManager:
         sid = self.generate_id()
         return self.session_factory(sid, self.store, new=True)
 
-    def get_id(self, cookie: str):
+    def get_id(self, cookie: str) -> t.Optional[str]:
         morsels = parse(cookie)
         signed_sid = morsels.get(self.cookie_name)
         if signed_sid is not None:
@@ -79,14 +84,15 @@ class SignedCookieManager:
                 # Malformed or tampered signature.
                 # Invalid, generate a new one
                 pass
+        return None
 
     def cookie(self,
                sid: str,
                path: str = "/",
                domain: str = "localhost",
                secure: bool = True,
-               samesite: SameSite = SameSite.lax,
-               httponly: bool = False):
+               samesite: t.Union[SameSite, str] = SameSite.lax,
+               httponly: bool = False) -> str:
         """We enforce the expiration.
         """
         samesite = SameSite(samesite)
@@ -120,19 +126,24 @@ class SignedCookieManager:
 
         return value
 
-    def middleware(self, app,
+    def middleware(self, app: WSGIApp,
                    environ_key: str = 'httpsession',
                    secure: bool = True,
-                   samesite: SameSite = SameSite.lax,
-                   httponly: bool = False):
+                   samesite: t.Union[SameSite, str] = SameSite.lax,
+                   httponly: bool = False) -> WSGIApp:
 
         @wraps(app)
-        def session_wrapper(environ, start_response):
+        def session_wrapper(
+                environ: Environ,
+                start_response: StartResponse) -> t.Iterable[bytes]:
 
-            def session_start_response(status, headers, exc_info=None):
+            def session_start_response(
+                    status: str,
+                    headers: t.List[t.Tuple[str, str]],
+                    exc_info: t.Any = None) -> t.Callable[[bytes], t.Any]:
                 # Write down the session
                 # This relies on the good use of the `save` method.
-                session = environ[environ_key]
+                session: Session = environ[environ_key]
                 if session.modified or not session.new:
                     session.persist()
                     # Prepare the cookie
