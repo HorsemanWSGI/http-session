@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.3 (2026-12-24)
+----------------
+
+- Dropped support for Python 3.10 and older. Python 3.11 or newer is required.
+
 0.2 (2021-11-08)
 ----------------
 
