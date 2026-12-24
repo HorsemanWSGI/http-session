@@ -1,6 +1,9 @@
+import re
+import time
 import uuid
 import pytest
 import hashlib
+from email.utils import parsedate_to_datetime
 from http_session.cookie import SignedCookieManager
 from http_session.session import Session
 from unittest.mock import patch
@@ -162,3 +165,38 @@ def test_create_session_cookie(store):
     with pytest.raises(ValueError) as exc:
         manager.cookie('test'*1500)
     assert str(exc.value) == "The Cookie is over 4093 bytes."
+
+
+@pytest.mark.parametrize('value', ['garbage', 'a.b', 'a.b.c'])
+def test_malformed_cookie(store, value):
+    """A cookie we can't verify is ignored and a new session is created.
+    """
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    assert manager.get_id(f'sid={value}') is None
+
+    session = manager.get_session(f'sid={value}')
+    assert session.new is True
+    assert session.sid != value
+
+
+@pytest.fixture(params=['UTC', 'EST5', 'CET-1'])
+def server_timezone(request, monkeypatch):
+    with monkeypatch.context() as patched:
+        patched.setenv('TZ', request.param)
+        time.tzset()
+        yield request.param
+    time.tzset()
+
+
+def test_cookie_expiration_is_gmt(store, server_timezone):
+    """The expiration date doesn't depend on the server's timezone.
+    We don't freeze the time : freezegun ignores the system's timezone.
+    """
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    before = int(time.time())
+    cookie = manager.cookie('test')
+    after = int(time.time())
+
+    expires = re.search(r'Expires=([^;]+)', cookie).group(1)
+    timestamp = parsedate_to_datetime(expires).timestamp()
+    assert before + 300 <= timestamp <= after + 300

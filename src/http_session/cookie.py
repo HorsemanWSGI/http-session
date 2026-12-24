@@ -5,7 +5,7 @@ import hashlib
 import itsdangerous
 from enum import Enum
 from biscuits import parse, Cookie
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from .meta import Store
 from .session import Session, SessionFactory
@@ -75,8 +75,8 @@ class SignedCookieManager:
             except itsdangerous.exc.SignatureExpired:
                 # Session expired. We generate a new one.
                 pass
-            except itsdangerous.exc.BadTimeSignature:
-                # Discrepancy in time signature.
+            except itsdangerous.exc.BadSignature:
+                # Malformed or tampered signature.
                 # Invalid, generate a new one
                 pass
 
@@ -95,7 +95,8 @@ class SignedCookieManager:
 
         if self.TTL:
             # Generate the expiration date using the TTL
-            expires = datetime.now() + timedelta(seconds=self.TTL)
+            expires = datetime.now(timezone.utc) + timedelta(
+                seconds=self.TTL)
         else:
             expires = None
 
