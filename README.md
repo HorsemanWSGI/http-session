@@ -102,6 +102,115 @@ is loaded from the store on first access.
   persisted. Code that writes to the store without `session.persist()` has
   to delete `session.previous_sid` itself.
 
+## With a framework
+
+The middleware wraps any WSGI application. The examples below keep the
+sessions in files, with `pip install http_session_file`. They are complete:
+only the check of the password is left out.
+
+`secure=False` is for a local test over plain HTTP. Remove it in production,
+where the site is served over HTTPS. The cookie is `HttpOnly` by default.
+
+### With Bottle
+
+Bottle has no sessions of its own. Its `request.environ` gives the one of the
+middleware:
+
+```python
+from pathlib import Path
+from bottle import Bottle, redirect, request, run
+from http_session import SignedCookieManager
+from http_session_file import FileStore
+
+app = Bottle()
+
+
+@app.get('/')
+def index():
+    user = request.environ['httpsession'].get('user')
+    return {'user': user}
+
+
+@app.post('/login')
+def login():
+    # Check the password here.
+    session = request.environ['httpsession']
+    session['user'] = request.forms.getunicode('user')
+    session.renew()
+    redirect('/')
+
+
+@app.post('/logout')
+def logout():
+    session = request.environ['httpsession']
+    session.clear()
+    session.renew()
+    redirect('/')
+
+
+manager = SignedCookieManager(
+    FileStore(Path('sessions'), 3600), TTL=3600,
+    secret='change me', salt='change me too')
+application = manager.middleware(app, secure=False)
+
+if __name__ == '__main__':
+    run(application, host='localhost', port=8080)
+```
+
+Give `application` to the server, and not `app`: without the middleware, there
+is no session.
+
+### With Flask
+
+Replace `app.wsgi_app`, so that `app` is still the application to serve, and
+`flask run` and the test client work as usual:
+
+```python
+from pathlib import Path
+from flask import Flask, redirect, request
+from http_session import SignedCookieManager
+from http_session_file import FileStore
+
+app = Flask(__name__)
+manager = SignedCookieManager(
+    FileStore(Path('sessions'), 3600), TTL=3600,
+    secret='change me', salt='change me too')
+app.wsgi_app = manager.middleware(app.wsgi_app, secure=False)
+
+
+@app.get('/')
+def index():
+    user = request.environ['httpsession'].get('user')
+    return {'user': user}
+
+
+@app.post('/login')
+def login():
+    # Check the password here.
+    session = request.environ['httpsession']
+    session['user'] = request.form['user']
+    session.renew()
+    return redirect('/')
+
+
+@app.post('/logout')
+def logout():
+    session = request.environ['httpsession']
+    session.clear()
+    session.renew()
+    return redirect('/')
+
+
+if __name__ == '__main__':
+    app.run(host='localhost', port=8080)
+```
+
+`flask.session` is another session, and is not replaced. It keeps its data in
+its own cookie, named `session`, which is signed but can be read by the
+browser. Both work side by side, since the cookie of `http_session` is named
+`sid`. What relies on `flask.session`, such as `flash`, still uses it, and
+still needs a `SECRET_KEY`.
+
 ## Writing a store
 
 | Method                     | Role                                                                                  |
