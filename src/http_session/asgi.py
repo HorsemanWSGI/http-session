@@ -20,7 +20,10 @@ class SessionMiddleware:
     used in threads.
 
     The session is read before the application is called, so that its data can
-    be used without waiting. It is saved when the response starts.
+    be used without waiting. Without `autoload`, `await session.load()` does it
+    where it is needed: a request that doesn't use its session costs nothing.
+
+    It is saved when the response starts.
 
     The session of a WebSocket is read too, but it is never saved: there is no
     response to do it, nor to send a cookie.
@@ -34,30 +37,28 @@ class SessionMiddleware:
                  samesite: t.Union[SameSite, str] = SameSite.lax,
                  httponly: bool = True,
                  domain: t.Optional[str] = None,
-                 session_factory: t.Callable[..., AsyncSession] = AsyncSession
-                 ) -> None:
+                 session_factory: t.Callable[..., AsyncSession] = AsyncSession,
+                 autoload: bool = True) -> None:
         self.app = app
         self.manager = manager
         self.store: AsyncStore = (
             manager.store if isinstance(manager.store, AsyncStore)
             else ThreadedStore(manager.store))
         self.session_factory = session_factory
+        self.autoload = autoload
         self.scope_key = scope_key
         self.secure = secure
         self.samesite = samesite
         self.httponly = httponly
         self.domain = domain  # None: only the host that gave the cookie.
 
-    async def get_session(self, scope: Scope) -> AsyncSession:
+    def get_session(self, scope: Scope) -> AsyncSession:
         # HTTP/2 allows several headers.
         cookies = [value.decode('latin-1') for name, value in scope['headers']
                    if name == b'cookie']
-        sid = self.manager.get_id('; '.join(cookies)) if cookies else None
-        new = sid is None
-        session = self.session_factory(
-            sid or self.manager.generate_id(), self.store, new=new)
-        await session.load()
-        return session
+        return self.manager.make_session(
+            self.manager.get_signed_id('; '.join(cookies)),
+            self.session_factory, self.store)
 
     def get_cookie(self, scope: Scope, session: AsyncSession) -> str:
         return self.manager.cookie(
@@ -74,15 +75,16 @@ class SessionMiddleware:
         if scope['type'] not in ('http', 'websocket'):
             return await self.app(scope, receive, send)
 
-        session = await self.get_session(scope)
+        session = self.get_session(scope)
+        if self.autoload:
+            await session.load()
         scope = {**scope, self.scope_key: session}
         if scope['type'] == 'websocket':
             return await self.app(scope, receive, send)
 
         async def session_send(message: Message) -> None:
-            if message['type'] == 'http.response.start' and (
-                    session.modified or not session.new):
-                await session.persist()
+            if (message['type'] == 'http.response.start'
+                    and await session.persist()):
                 cookie = self.get_cookie(scope, session)
                 message = {**message, 'headers': [
                     *message.get('headers', ()),

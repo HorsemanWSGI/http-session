@@ -91,7 +91,7 @@ class AsyncSession(Session):
         return self._data
 
     async def persist(  # type: ignore[override]
-            self, force: bool = False) -> None:
+            self, force: bool = False) -> bool:
         if force or self._modified:
             if self.previous_sid is None:
                 await self._write()
@@ -99,9 +99,12 @@ class AsyncSession(Session):
                 # If the request is cancelled between the two, the previous
                 # session must not be left behind.
                 await uninterrupted(asyncio.ensure_future(self._write()))
-        elif self.accessed and not self.new:
+            return True
+        if self.accessed and not self.new:
             # We are alive, please keep us that way.
             await self.store.touch(self.sid)
+            return True
+        return False
 
     async def _write(self) -> None:
         await self.load()  # `save` doesn't need the data to be read.

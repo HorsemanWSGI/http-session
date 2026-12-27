@@ -219,6 +219,9 @@ The session is in the `scope` of the request:
 
 - It is read before the application is called: there is nothing to await in a
   view.
+- With `autoload=False`, it is not: a view that needs it starts with
+  `await request.scope['httpsession'].load()`. The other requests never reach
+  the store, but they don't extend the life of the session either.
 - It is saved when the response starts. As with WSGI, later changes are lost.
 - The store is an `AsyncStore`, such as the `AsyncRedisStore` of
   `http_session_redis`, or any other `Store`, which is then used in threads.
@@ -383,11 +386,17 @@ A framework that has its own middleware can use `AsyncSession`. It is a
 ```python
 from http_session.aio import AsyncSession
 
-session = AsyncSession(sid, store)
+# The value of the cookie, or `None`. The store is not read yet.
+session = manager.make_session(signed_sid, AsyncSession, store)
 await session.load()  # Nothing can be read nor renewed before.
 session['visits'] = session.get('visits', 0) + 1
-await session.persist()
+if await session.persist():
+    # It was saved, or only read: its life is extended, and that of the cookie.
+    cookie = manager.cookie(session.sid, domain=None)
 ```
+
+`persist` does nothing for a session that was not used, nor for a new one that
+is empty. The `persist` of `Session` gives the same answer.
 
 If the request is cancelled while a renewed session is persisted, the previous
 one is still removed from the store.
@@ -420,4 +429,5 @@ but these:
 | ----------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
 | `scope_key` | `'httpsession'` | Key of the session in the ASGI scope, instead of `environ_key`.                                             |
 | `domain`    | `None`          | By default, only the host that gave the cookie receives it. A domain shares it with all its subdomains.     |
+| `autoload` | `True` | Read the session before calling the application. With `False`, `await session.load()` does it. |
 | `session_factory` | `AsyncSession` | Callable creating the session, called as `factory(sid, store, new=...)`. The one of the manager is not used. |

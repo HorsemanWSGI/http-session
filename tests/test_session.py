@@ -254,3 +254,19 @@ def test_session_renew_failed_persistence(store):
 
     session.persist()
     assert list(store) == [session.sid]
+
+
+def test_persist_tells_if_the_store_was_used(store):
+    """The cookie follows the session of the store.
+    """
+    assert Session('a sid', store).persist() is False  # Never read.
+
+    session = Session('a sid', store, new=True)
+    assert session.get('name') is None
+    assert session.persist() is False  # New and empty.
+    session['name'] = 'John'
+    assert session.persist() is True
+
+    session = Session('a sid', store)
+    assert session['name'] == 'John'
+    assert session.persist() is True  # Touched.

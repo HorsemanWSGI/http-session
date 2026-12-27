@@ -170,19 +170,19 @@ def test_async_session_touch():
     async def main():
         store = MinimalStore()
         store.touch = AsyncMock()
-        await AsyncSession('unread', store).persist()
+        assert await AsyncSession('unread', store).persist() is False
         new = AsyncSession('new', store, new=True)
         await new.load()
-        await new.persist()
+        assert await new.persist() is False
         store.touch.assert_not_called()
 
         session = AsyncSession('a sid', store)
         await session.load()
-        await session.persist()
+        assert await session.persist() is True
         store.touch.assert_awaited_once_with('a sid')
         assert store.sessions == {}
 
-        await session.persist(force=True)
+        assert await session.persist(force=True) is True
         assert store.sessions == {'a sid': {}}
 
     asyncio.run(main())

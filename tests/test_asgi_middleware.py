@@ -7,6 +7,7 @@ import pytest
 from http_session import AsyncStore, Session, SignedCookieManager
 from http_session.asgi import SessionMiddleware
 from http_session.aio import AsyncSession, ThreadedStore
+from unittest.mock import AsyncMock
 
 
 class AsyncMemoryStore(AsyncStore):
@@ -170,6 +171,39 @@ def test_cookie_options():
             root_path='/app', secure=False, httponly=False,
             samesite='Strict', domain='example.com'
         ) == ['Domain=example.com', 'Path=/app', 'SameSite=Strict']
+
+    asyncio.run(main())
+
+
+def test_load_on_demand():
+    """A request that doesn't use its session never reaches the store.
+    """
+    async def app(scope, receive, send):
+        session = scope['httpsession']
+        if scope['path'] != '/unused':
+            await session.load()
+            if scope['path'] == '/write':
+                session['n'] += 1
+        await view(lambda session: session.accessed)(scope, receive, send)
+
+    async def main():
+        store = AsyncMemoryStore(known={'n': 1})
+        store.get = AsyncMock(side_effect=store.get)
+        manager = make_manager(store)
+        app_ = SessionMiddleware(app, manager, autoload=False)
+        cookie = manager.cookie('known')
+
+        assert await call(app_, cookie, path='/unused') == ('False', None)
+        store.get.assert_not_called()
+        assert store.touched == []
+
+        body, extended = await call(app_, cookie, path='/read')
+        assert body == 'True' and manager.get_id(extended) == 'known'
+        assert store.touched == ['known']
+
+        _, extended = await call(app_, cookie, path='/write')
+        assert manager.get_id(extended) == 'known'
+        assert store.sessions == {'known': {'n': 2}}
 
     asyncio.run(main())
 

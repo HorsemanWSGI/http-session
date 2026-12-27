@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 Environ = t.Dict[str, t.Any]
 StartResponse = t.Callable[..., t.Callable[[bytes], t.Any]]
+S = t.TypeVar('S', bound=Session)
+
+
 WSGIApp = t.Callable[[Environ, StartResponse], t.Iterable[bytes]]
 
 
@@ -71,29 +74,41 @@ class SignedCookieManager:
             return self._signer.unsign(sid, max_age=self.TTL)
         return self._signer.unsign(sid)
 
+    def make_session(self,
+                     signed_sid: t.Optional[str],
+                     factory: t.Callable[..., S],
+                     store: t.Union[Store, AsyncStore]) -> S:
+        """The session of a cookie, given its value, or a new one if there is
+        none or if it is not valid. The store is not read yet.
+        """
+        sid = self.read_id(signed_sid) if signed_sid else None
+        if sid is None:
+            return factory(self.generate_id(), store, new=True)
+        return factory(sid, store, new=False)
+
     def get_session(self, cookie: t.Optional[str] = None) -> Session:
-        if cookie is not None:
-            sid = self.get_id(cookie)
-            if sid is not None:
-                return self.session_factory(sid, self.store, new=False)
-        sid = self.generate_id()
-        return self.session_factory(sid, self.store, new=True)
+        return self.make_session(
+            self.get_signed_id(cookie), self.session_factory, self.store)
+
+    def read_id(self, signed_sid: str) -> t.Optional[str]:
+        """The sid, unless its signature is not valid.
+        """
+        try:
+            return str(self.verify_id(signed_sid), 'utf-8')
+        except itsdangerous.exc.BadSignature:
+            # Expired, malformed or tampered.
+            return None
+
+    def get_signed_id(self, cookie: t.Optional[str]) -> t.Optional[str]:
+        """The value of our cookie, in the header.
+        """
+        signed_sid: t.Optional[str] = (
+            parse(cookie).get(self.cookie_name) if cookie else None)
+        return signed_sid
 
     def get_id(self, cookie: str) -> t.Optional[str]:
-        morsels = parse(cookie)
-        signed_sid = morsels.get(self.cookie_name)
-        if signed_sid is not None:
-            try:
-                sid = self.verify_id(signed_sid)
-                return str(sid, 'utf-8')
-            except itsdangerous.exc.SignatureExpired:
-                # Session expired. We generate a new one.
-                pass
-            except itsdangerous.exc.BadSignature:
-                # Malformed or tampered signature.
-                # Invalid, generate a new one
-                pass
-        return None
+        signed_sid = self.get_signed_id(cookie)
+        return self.read_id(signed_sid) if signed_sid else None
 
     def cookie(self,
                sid: str,

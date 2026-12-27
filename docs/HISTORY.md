@@ -1,5 +1,15 @@
 ## Changelog
 
+### 0.8 (2026-12-27)
+
+- Added the `autoload` option of `http_session.asgi.SessionMiddleware`. With
+  `False`, the session is only read by `await session.load()`: a request that
+  doesn't use it never reaches the store.
+- `Session.persist` and `AsyncSession.persist` tell if the store was used, and so
+  if the cookie has to be sent. A subclass that overrides them has to do it too.
+- Added `SignedCookieManager.make_session`, `get_signed_id` and `read_id`, for the
+  frameworks that have their own middleware.
+
 ### 0.7 (2026-12-27)
 
 - Added `http_session.aio.AsyncSession`: a session with `await load()` and

@@ -101,7 +101,11 @@ class Session(t.Mapping[str, t.Any]):
         self.sid = str(uuid.uuid4())
         self._modified = True
 
-    def persist(self, force: bool = False) -> None:
+    def persist(self, force: bool = False) -> bool:
+        """Write the session if it was modified, or only extend its life if
+        it was read. Tells if one or the other was done: if so, the life of
+        the cookie has to be extended too.
+        """
         if force or (not force and self._modified):
             store = self._sync_store
             store.set(self.sid, self.data)
@@ -113,9 +117,12 @@ class Session(t.Mapping[str, t.Any]):
                 if store.get(self.previous_sid):
                     store.delete(self.previous_sid)
                 self.previous_sid = None
-        elif self.accessed and not self.new:
+            return True
+        if self.accessed and not self.new:
             # We are alive, please keep us that way.
             self._sync_store.touch(self.sid)
+            return True
+        return False
 
     def clear(self) -> None:
         self.data.clear()
