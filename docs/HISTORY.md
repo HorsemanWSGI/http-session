@@ -1,5 +1,18 @@
 ## Changelog
 
+### 0.5 (2026-12-27)
+
+- **Breaking change**: the cookie is now `HttpOnly` by default, in `cookie` and
+  in `middleware`. If JavaScript has to read it, pass `httponly=False`.
+- Added `Session.renew()`: it changes the sid of the session and keeps its
+  data. The previous session is removed from the store when the new one is
+  persisted.
+- Added `Marshaller`, the protocol of what the stores use to write the data of
+  the sessions: anything with `dumps` and `loads`, such as the modules `json`,
+  `orjson` and `pickle`.
+- Added `http_session.aio`, for the event loops: `AsyncStore` is the base of
+  the stores that are async, and `ThreadedStore` runs any other in threads.
+
 ### 0.4 (2026-12-24)
 
 - `SignedCookieManager` now logs a warning when it is created without

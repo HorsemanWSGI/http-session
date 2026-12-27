@@ -1,3 +1,4 @@
+import uuid
 import typing as t
 from .meta import Store, SessionData
 
@@ -10,6 +11,9 @@ class Session(t.Mapping[str, t.Any]):
     in and through this abstraction.
     """
     _data: t.Optional[SessionData] = None  # Lazy loading
+
+    # The sid before `renew`, until its data is removed from the store.
+    previous_sid: t.Optional[str] = None
 
     def __init__(self, sid: str, store: Store, new: bool = False) -> None:
         self.sid = sid
@@ -73,10 +77,30 @@ class Session(t.Mapping[str, t.Any]):
         """
         self._modified = True
 
+    def renew(self) -> None:
+        """Change the sid and keep the data.
+        To be used when the rights attached to the session change: whoever
+        knew the previous sid can't use it to follow the session.
+        The previous session is removed from the store by `persist`.
+        """
+        self.data  # Lazy loading: to be read before the sid changes.
+        if self.previous_sid is None:
+            # Renewed twice, only the first sid can be in the store.
+            self.previous_sid = self.sid
+        self.sid = str(uuid.uuid4())
+        self._modified = True
+
     def persist(self, force: bool = False) -> None:
         if force or (not force and self._modified):
             self.store.set(self.sid, self.data)
             self._modified = False
+            if self.previous_sid is not None:
+                # Only now: if `set` fails, the previous session still exists.
+                # Some stores fail to delete what they don't have, and `get`
+                # gives either `None` or an empty mapping for it.
+                if self.store.get(self.previous_sid):
+                    self.store.delete(self.previous_sid)
+                self.previous_sid = None
         elif self.accessed and not self.new:
             # We are alive, please keep us that way.
             self.store.touch(self.sid)

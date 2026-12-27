@@ -5,6 +5,21 @@ from abc import ABC, abstractmethod
 SessionData = t.MutableMapping[str, t.Any]
 
 
+class Marshaller(t.Protocol):
+    """What a store needs to write the data of a session, and to read it.
+    The modules `json`, `orjson` and `pickle` can be used as they are.
+    """
+
+    def dumps(self, data: t.Any, /) -> t.Union[str, bytes]:
+        ...
+
+    def loads(self, data: t.Any, /) -> t.Any:
+        """Receives what `dumps` returned. A store that only keeps bytes
+        gives a `str` back as UTF-8 `bytes`.
+        """
+        ...
+
+
 class Store(ABC):
     """Session store abstraction.
     """

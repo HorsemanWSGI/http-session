@@ -103,7 +103,7 @@ def test_create_cookie_with_expiration(store):
         'sid=test.YXxEsA.O7ZKiljgyFx7xSSUgR69oZCbcf8; '
         'Expires=Fri, 29 Oct 2021 19:05:00 GMT; '
         'Domain=localhost; Path=/; '
-        'Secure; SameSite=Lax'
+        'Secure; HttpOnly; SameSite=Lax'
     )
 
     with freeze_time('2021-10-29 19:02:00'):
@@ -124,7 +124,7 @@ def test_create_cookie_with_expiration(store):
         'sid=test.YXyKxA.DEUCVRD9agn_9TlJKYvr4twBl1s; '
         'Expires=Sat, 30 Oct 2021 00:09:00 GMT; '
         'Domain=localhost; Path=/; '
-        'Secure; SameSite=None'
+        'Secure; HttpOnly; SameSite=None'
     )
 
     with freeze_time('2021-10-30 00:02:00'):
@@ -145,7 +145,7 @@ def test_create_session_cookie(store):
         cookie = manager.cookie('test')
     assert cookie == (
         'sid=test.YXxEsA.O7ZKiljgyFx7xSSUgR69oZCbcf8; '
-        'Domain=localhost; Path=/; Secure; SameSite=Lax'
+        'Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax'
     )
     assert manager.get_id(cookie) == 'test'
 
@@ -159,7 +159,7 @@ def test_create_session_cookie(store):
         cookie = manager.cookie('test', samesite='None')
     assert cookie == (
         'sid=test.YXyKxA.DEUCVRD9agn_9TlJKYvr4twBl1s; '
-        'Domain=localhost; Path=/; Secure; SameSite=None'
+        'Domain=localhost; Path=/; Secure; HttpOnly; SameSite=None'
     )
 
     with pytest.raises(ValueError) as exc:
@@ -289,10 +289,10 @@ def test_cookie_attributes(store):
     with freeze_time('2021-10-29 19:00:00'):
         cookie = manager.cookie(
             'test', path='/app', domain='example.com',
-            secure=False, samesite=SameSite.strict, httponly=True)
+            secure=False, samesite=SameSite.strict, httponly=False)
     assert cookie == (
         'sid=test.YXxEsA.O7ZKiljgyFx7xSSUgR69oZCbcf8; '
-        'Domain=example.com; Path=/app; HttpOnly; SameSite=Strict'
+        'Domain=example.com; Path=/app; SameSite=Strict'
     )
 
     with pytest.raises(ValueError):

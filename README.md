@@ -64,7 +64,7 @@ def app(environ, start_response):
 
 manager = SignedCookieManager(
     MemoryStore(), secret='change me', salt='change me too')
-application = manager.middleware(app, httponly=True)
+application = manager.middleware(app)
 ```
 
 `application` is a regular WSGI application. The cookie is `Secure` by
@@ -89,6 +89,19 @@ is loaded from the store on first access.
 
 - A new session that is not modified is not stored and sets no cookie.
 
+- **Call** `session.renew()` **when the rights of the user change**, typically
+  at login and logout. The session gets a new sid and keeps its data, and the
+  previous sid can't be used anymore. This prevents session fixation:
+
+  ```python
+  session['user'] = 'john'
+  session.renew()
+  ```
+
+  The previous session is removed from the store when the new one is
+  persisted. Code that writes to the store without `session.persist()` has
+  to delete `session.previous_sid` itself.
+
 ## Writing a store
 
 | Method                     | Role                                                                                  |
@@ -100,9 +113,47 @@ is loaded from the store on first access.
 | `touch(sid)`               | Extend the life of a session that was read but not modified. Does nothing by default. |
 | `flush_expired_sessions()` | Remove the expired sessions. Optional.                                                |
 
-The library itself only calls `get`, `set` and `touch`. Expiring and
-removing the stored data is up to the store and the application: the `TTL`
-of the manager only applies to the cookie.
+The library itself only calls `get`, `set` and `touch`, and `delete` for the
+previous sid of a renewed session. Expiring and removing the other stored data
+is up to the store and the application: the `TTL` of the manager only applies
+to the cookie.
+
+### Writing the data
+
+A store that keeps the sessions out of the process has to turn their data into
+text or bytes. `http_session.Marshaller` is the protocol of what does it:
+`dumps(data)` returns a `str` or `bytes`, and `loads(data)` reads it. The
+modules `json`, `orjson` and `pickle` can be used as they are.
+
+Prefer `json`, or `orjson` which is faster. Reading a `pickle` can run code:
+whoever can write in the storage would control the application.
+
+With `json` and `orjson`, the tuples are read back as lists. `json` turns the
+keys that are integers into strings, and `orjson` refuses them. `json` refuses
+the `datetime` and `UUID` values. `orjson` accepts them, but they are read back
+as strings.
+
+### In an event loop
+
+`http_session.aio.AsyncStore` is the base of the stores that are async. It has
+the methods of `Store`, to be awaited: `get`, `set` and `delete` are required.
+`http_session_redis` provides one.
+
+Any other store can be used in threads, without blocking the loop:
+
+```python
+from http_session.aio import ThreadedStore
+
+store = ThreadedStore(MemoryStore())
+data = await store.get(sid)
+```
+
+The store must accept calls from several threads. They are those of
+`asyncio.to_thread`, but a cancelled call still waits for its thread: a request
+is never over while its session is being written.
+
+`Session` and the WSGI middleware only use a `Store`. With an `AsyncStore`,
+loading and saving the session is up to the framework.
 
 ## Options
 
@@ -123,4 +174,4 @@ of the manager only applies to the cookie.
 | `environ_key` | `'httpsession'` | Key of the session in the WSGI environ.                           |
 | `secure`      | `True`          | Send the cookie over HTTPS only.                                  |
 | `samesite`    | `'Lax'`         | `'Lax'`, `'Strict'` or `'None'`. `'None'` requires `secure=True`. |
-| `httponly`    | `False`         | Hide the cookie from JavaScript. `True` is recommended.           |
+| `httponly`    | `True`          | Hide the cookie from JavaScript.                                  |

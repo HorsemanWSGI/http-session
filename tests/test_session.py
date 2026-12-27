@@ -6,6 +6,7 @@ The session object assumes that the data is presented as a mapping
 and handles it accordingly.
 """
 import pytest
+from unittest.mock import patch
 from http_session.session import Session
 
 
@@ -164,3 +165,92 @@ def test_new_session_unmodified_persistence(store):
     session.persist()
     assert list(store) == []
     store.touch.assert_not_called()
+
+
+def test_session_renew(store):
+    store.set('a sid', {'name': 'John'})
+    session = Session('a sid', store)
+
+    # The data was not read yet: it is not lost.
+    session.renew()
+    assert session.sid != 'a sid'
+    assert session.previous_sid == 'a sid'
+    assert session.modified is True
+    assert session.data == {'name': 'John'}
+
+    # The store is only updated when persisting
+    assert list(store) == ['a sid']
+    session.persist()
+    assert list(store) == [session.sid]
+    assert store.get(session.sid) == {'name': 'John'}
+    assert session.previous_sid is None
+    assert session.modified is False
+
+
+def test_session_renew_twice(store):
+    store.set('a sid', {'name': 'John'})
+    session = Session('a sid', store)
+    session.renew()
+    session.renew()
+    session.persist()
+    assert list(store) == [session.sid]
+
+    # Once persisted, it can be renewed again.
+    session.renew()
+    session.persist()
+    assert list(store) == [session.sid]
+    assert store.get(session.sid) == {'name': 'John'}
+
+
+def test_session_renew_clear(store):
+    store.set('a sid', {'name': 'John'})
+    session = Session('a sid', store)
+    session.clear()
+    session.renew()
+    session.persist()
+    assert list(store) == [session.sid]
+    assert store.get(session.sid) == {}
+
+
+def test_new_session_renew(store):
+    """There is no previous session to delete, and this store would fail.
+    """
+    session = Session('a sid', store, new=True)
+    session['name'] = 'John'
+    session.renew()
+    session.persist()
+    assert list(store) == [session.sid]
+
+    # It is still flagged as new, but it is now in the store.
+    session.renew()
+    session.persist()
+    assert list(store) == [session.sid]
+
+
+def test_session_renew_missing_from_store(store):
+    """Some stores give an empty mapping for what they don't have, and fail
+    to delete it.
+    """
+    get = store.get
+    with patch.object(store, 'get', lambda sid: get(sid) or {}):
+        session = Session('a sid', store)
+        session['name'] = 'John'
+        session.renew()
+        session.persist()
+    assert list(store) == [session.sid]
+
+
+def test_session_renew_failed_persistence(store):
+    """The previous session is not lost if the new one can't be written.
+    """
+    store.set('a sid', {'name': 'John'})
+    session = Session('a sid', store)
+    session.renew()
+
+    with patch.object(store, 'set', side_effect=OSError):
+        with pytest.raises(OSError):
+            session.persist()
+    assert store.get('a sid') == {'name': 'John'}
+
+    session.persist()
+    assert list(store) == [session.sid]

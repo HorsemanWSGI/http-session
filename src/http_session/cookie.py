@@ -101,7 +101,7 @@ class SignedCookieManager:
                domain: t.Optional[str] = "localhost",
                secure: bool = True,
                samesite: t.Union[SameSite, str] = SameSite.lax,
-               httponly: bool = False) -> str:
+               httponly: bool = True) -> str:
         """We enforce the expiration.
         """
         samesite = SameSite(samesite)
@@ -139,7 +139,7 @@ class SignedCookieManager:
                    environ_key: str = 'httpsession',
                    secure: bool = True,
                    samesite: t.Union[SameSite, str] = SameSite.lax,
-                   httponly: bool = False) -> WSGIApp:
+                   httponly: bool = True) -> WSGIApp:
 
         @wraps(app)
         def session_wrapper(

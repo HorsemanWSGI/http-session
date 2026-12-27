@@ -44,7 +44,7 @@ def test_wsgi_middleware_nothing_happens(store):
         "sid=00000000-0000-0000-0000-000000000000"
         ".YXxEsA.X2CUHMwIkHhoI3mJG7DOyWaDAjs; "
         "Expires=Fri, 29 Oct 2021 19:05:00 GMT; "
-        "Domain=localhost; Path=/; Secure; SameSite=Lax"
+        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax"
     )
     with freeze_time('2021-10-29 19:02:00'):
         response = wsgiapp.get('/', headers={'Cookie': cookie})
@@ -52,7 +52,7 @@ def test_wsgi_middleware_nothing_happens(store):
         "sid=00000000-0000-0000-0000-000000000000"
         ".YXxFKA.F1O1sUOTE3sHHrjv3tcmrO6CZ9Y; "
         "Expires=Fri, 29 Oct 2021 19:07:00 GMT; "
-        "Domain=localhost; Path=/; Secure; SameSite=Lax"
+        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax"
     )
 
 
@@ -70,7 +70,7 @@ def test_wsgi_middleware_save(store):
         "sid=00000000-0000-0000-0000-000000000000"
         ".YXxEsA.X2CUHMwIkHhoI3mJG7DOyWaDAjs; "
         "Expires=Fri, 29 Oct 2021 19:05:00 GMT; "
-        "Domain=localhost; Path=/; Secure; SameSite=Lax"
+        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax"
     )
 
     with freeze_time('2021-10-29 19:02:00'):
@@ -81,7 +81,7 @@ def test_wsgi_middleware_save(store):
         "sid=00000000-0000-0000-0000-000000000000"
         ".YXxFKA.F1O1sUOTE3sHHrjv3tcmrO6CZ9Y; "
         "Expires=Fri, 29 Oct 2021 19:07:00 GMT; "
-        "Domain=localhost; Path=/; Secure; SameSite=Lax"
+        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax"
     )
 
     with freeze_time('2021-10-29 19:10:00'):
@@ -90,7 +90,7 @@ def test_wsgi_middleware_save(store):
         "sid=00000000-0000-0000-0000-000000000001"
         ".YXxHCA.NXZRXgDkqBo3Tny1HyliOiQ53kM; "
         "Expires=Fri, 29 Oct 2021 19:15:00 GMT; "
-        "Domain=localhost; Path=/; Secure; SameSite=Lax"
+        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Lax"
     )
 
 
@@ -98,7 +98,7 @@ def test_wsgi_middleware_save(store):
 def test_wsgi_middleware_parameters(store):
     manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
     wsgiapp = WebApp(manager.middleware(
-        app, samesite='None', httponly=True))
+        app, samesite='None', httponly=False))
 
     with freeze_time('2021-10-29 19:00:00'):
         response = wsgiapp.get('/')
@@ -109,7 +109,7 @@ def test_wsgi_middleware_parameters(store):
         "sid=00000000-0000-0000-0000-000000000000"
         ".YXxEsA.X2CUHMwIkHhoI3mJG7DOyWaDAjs; "
         "Expires=Fri, 29 Oct 2021 19:05:00 GMT; "
-        "Domain=localhost; Path=/; Secure; HttpOnly; SameSite=None"
+        "Domain=localhost; Path=/; Secure; SameSite=None"
     )
 
 
@@ -209,7 +209,7 @@ def test_wsgi_middleware_cookie_scope(store):
     attributes = response.headers['Set-Cookie'].split('; ')[1:]
     assert attributes[0].startswith('Expires=')
     assert attributes[1:] == [
-        'Domain=example.com', 'Path=/app', 'SameSite=Strict']
+        'Domain=example.com', 'Path=/app', 'HttpOnly', 'SameSite=Strict']
 
 
 @pytest.mark.parametrize('host', ['[::1]', '[::1]:8080', '[2001:db8::1]:80'])
@@ -223,7 +223,7 @@ def test_wsgi_middleware_ipv6_host(store, host):
     cookie = response.headers['Set-Cookie']
     attributes = cookie.split('; ')[1:]
     assert attributes[0].startswith('Expires=')
-    assert attributes[1:] == ['Path=/', 'Secure', 'SameSite=Lax']
+    assert attributes[1:] == ['Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax']
     assert manager.get_id(cookie) in list(store)
 
 
@@ -251,3 +251,24 @@ def test_wsgi_middleware_start_response(store):
     assert status == '500 Internal Server Error'
     assert info is exc_info
     assert [name for name, value in headers] == ['X-Test', 'Set-Cookie']
+
+
+def test_wsgi_middleware_renew(store):
+    """The cookie has the new sid, and the previous one gives nothing.
+    """
+    def renewer(environ, start_response):
+        environ['httpsession'].renew()
+        return noop(environ, start_response)
+
+    store.set('a sid', {'test': 42})
+    manager = SignedCookieManager(store, secret='mysecret', salt="pepper")
+    previous = manager.cookie('a sid')
+    response = WebApp(manager.middleware(renewer)).get(
+        '/', headers={'Cookie': previous})
+
+    cookie = response.headers['Set-Cookie']
+    sid = manager.get_id(cookie)
+    assert sid != 'a sid'
+    assert list(store) == [sid]
+    assert manager.get_session(cookie).data == {'test': 42}
+    assert manager.get_session(previous).data == {}
