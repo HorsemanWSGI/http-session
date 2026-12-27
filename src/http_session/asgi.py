@@ -1,11 +1,9 @@
 """The sessions of an ASGI application, whatever its framework.
 """
-import asyncio
 import typing as t
-from .aio import ThreadedStore, uninterrupted
+from .aio import AsyncSession, ThreadedStore
 from .cookie import SameSite, SignedCookieManager
 from .meta import AsyncStore
-from .session import Session
 
 
 Scope = t.MutableMapping[str, t.Any]
@@ -35,41 +33,33 @@ class SessionMiddleware:
                  secure: bool = True,
                  samesite: t.Union[SameSite, str] = SameSite.lax,
                  httponly: bool = True,
-                 domain: t.Optional[str] = None) -> None:
+                 domain: t.Optional[str] = None,
+                 session_factory: t.Callable[..., AsyncSession] = AsyncSession
+                 ) -> None:
         self.app = app
         self.manager = manager
         self.store: AsyncStore = (
             manager.store if isinstance(manager.store, AsyncStore)
             else ThreadedStore(manager.store))
+        self.session_factory = session_factory
         self.scope_key = scope_key
         self.secure = secure
         self.samesite = samesite
         self.httponly = httponly
         self.domain = domain  # None: only the host that gave the cookie.
 
-    async def load(self, scope: Scope) -> Session:
+    async def get_session(self, scope: Scope) -> AsyncSession:
         # HTTP/2 allows several headers.
         cookies = [value.decode('latin-1') for name, value in scope['headers']
                    if name == b'cookie']
-        session = self.manager.get_session('; '.join(cookies) or None)
-        if not session.new:
-            session._data = await self.store.get(session.sid) or {}
+        sid = self.manager.get_id('; '.join(cookies)) if cookies else None
+        new = sid is None
+        session = self.session_factory(
+            sid or self.manager.generate_id(), self.store, new=new)
+        await session.load()
         return session
 
-    async def persist(self, session: Session) -> None:
-        """What `Session.persist` does, for a store that is awaited.
-        """
-        if session.modified:
-            await self.store.set(session.sid, session.data)
-            previous = session.previous_sid
-            if previous is not None and await self.store.get(previous):
-                await self.store.delete(previous)
-            session.previous_sid = None
-            session._modified = False
-        else:
-            await self.store.touch(session.sid)
-
-    def get_cookie(self, scope: Scope, session: Session) -> str:
+    def get_cookie(self, scope: Scope, session: AsyncSession) -> str:
         return self.manager.cookie(
             session.sid,
             scope.get('root_path') or '/',
@@ -84,7 +74,7 @@ class SessionMiddleware:
         if scope['type'] not in ('http', 'websocket'):
             return await self.app(scope, receive, send)
 
-        session = await self.load(scope)
+        session = await self.get_session(scope)
         scope = {**scope, self.scope_key: session}
         if scope['type'] == 'websocket':
             return await self.app(scope, receive, send)
@@ -92,10 +82,7 @@ class SessionMiddleware:
         async def session_send(message: Message) -> None:
             if message['type'] == 'http.response.start' and (
                     session.modified or not session.new):
-                # If the request is cancelled meanwhile, a renewed session
-                # must not leave the previous one behind.
-                await uninterrupted(
-                    asyncio.ensure_future(self.persist(session)))
+                await session.persist()
                 cookie = self.get_cookie(scope, session)
                 message = {**message, 'headers': [
                     *message.get('headers', ()),

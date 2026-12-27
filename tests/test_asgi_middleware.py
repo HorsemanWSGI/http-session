@@ -6,7 +6,7 @@ import threading
 import pytest
 from http_session import AsyncStore, Session, SignedCookieManager
 from http_session.asgi import SessionMiddleware
-from http_session.aio import ThreadedStore
+from http_session.aio import AsyncSession, ThreadedStore
 
 
 class AsyncMemoryStore(AsyncStore):
@@ -170,6 +170,22 @@ def test_cookie_options():
             root_path='/app', secure=False, httponly=False,
             samesite='Strict', domain='example.com'
         ) == ['Domain=example.com', 'Path=/app', 'SameSite=Strict']
+
+    asyncio.run(main())
+
+
+def test_session_factory():
+    class CountingSession(AsyncSession):
+
+        def count(self):
+            return count(self)
+
+    async def main():
+        app = SessionMiddleware(
+            view(lambda session: session.count()),
+            make_manager(AsyncMemoryStore()),
+            session_factory=CountingSession)
+        assert (await call(app))[0] == '1'
 
     asyncio.run(main())
 

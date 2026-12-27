@@ -5,9 +5,9 @@ import asyncio
 import threading
 import pytest
 from contextvars import ContextVar
-from http_session.aio import AsyncStore, ThreadedStore, in_thread
+from http_session.aio import AsyncSession, AsyncStore, ThreadedStore, in_thread
 from http_session.meta import Store
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 
 class MinimalStore(AsyncStore):
@@ -130,3 +130,59 @@ def test_cancelled_while_writing():
 
     asyncio.run(main())
     assert log == ['written', 'cancelled']
+
+
+def test_async_session():
+    async def main():
+        store = MinimalStore()
+        await store.set('a sid', {'name': 'John'})
+        session = AsyncSession('a sid', store)
+        with pytest.raises(RuntimeError, match='load'):
+            session['name']
+        with pytest.raises(RuntimeError, match='load'):
+            session.renew()
+        assert (session.sid, session.modified) == ('a sid', False)
+
+        await session.load()
+        session['name'] = 'Jane'
+        await session.load()  # The changes are not lost.
+        await session.persist()
+        assert store.sessions == {'a sid': {'name': 'Jane'}}
+        assert session.modified is False
+
+    asyncio.run(main())
+
+
+def test_async_session_save_without_reading():
+    async def main():
+        store = MinimalStore()
+        session = AsyncSession('a sid', store, new=True)
+        session.save()
+        await session.persist()
+        assert store.sessions == {'a sid': {}}
+
+    asyncio.run(main())
+
+
+def test_async_session_touch():
+    """Only what was read, and was already in the store.
+    """
+    async def main():
+        store = MinimalStore()
+        store.touch = AsyncMock()
+        await AsyncSession('unread', store).persist()
+        new = AsyncSession('new', store, new=True)
+        await new.load()
+        await new.persist()
+        store.touch.assert_not_called()
+
+        session = AsyncSession('a sid', store)
+        await session.load()
+        await session.persist()
+        store.touch.assert_awaited_once_with('a sid')
+        assert store.sessions == {}
+
+        await session.persist(force=True)
+        assert store.sessions == {'a sid': {}}
+
+    asyncio.run(main())

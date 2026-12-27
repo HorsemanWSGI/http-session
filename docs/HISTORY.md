@@ -1,5 +1,13 @@
 ## Changelog
 
+### 0.7 (2026-12-27)
+
+- Added `http_session.aio.AsyncSession`: a session with `await load()` and
+  `await persist()`, for the frameworks that have their own middleware.
+- **Breaking change**: the sessions of `http_session.asgi.SessionMiddleware` are
+  of this class. Its `session_factory` argument replaces the one of the manager,
+  which is only used by the WSGI middleware.
+
 ### 0.6 (2026-12-27)
 
 - Added `http_session.asgi.SessionMiddleware`, for any ASGI application. It

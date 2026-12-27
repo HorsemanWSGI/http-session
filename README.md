@@ -377,6 +377,21 @@ is never over while its session is being written.
 [The ASGI middleware](#with-an-asgi-framework) uses both. `Session` alone and
 the WSGI middleware refuse an `AsyncStore`: they can't wait for it.
 
+A framework that has its own middleware can use `AsyncSession`. It is a
+`Session`, but `load` and `persist` are awaited:
+
+```python
+from http_session.aio import AsyncSession
+
+session = AsyncSession(sid, store)
+await session.load()  # Nothing can be read nor renewed before.
+session['visits'] = session.get('visits', 0) + 1
+await session.persist()
+```
+
+If the request is cancelled while a renewed session is persisted, the previous
+one is still removed from the store.
+
 ## Options
 
 `SignedCookieManager(store, secret, ...)`:
@@ -399,9 +414,10 @@ the WSGI middleware refuse an `AsyncStore`: they can't wait for it.
 | `httponly`    | `True`          | Hide the cookie from JavaScript.                                  |
 
 `http_session.asgi.SessionMiddleware(app, manager, ...)` has the same options,
-but two:
+but these:
 
 | Option      | Default         | Description                                                                                                 |
 | ----------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
 | `scope_key` | `'httpsession'` | Key of the session in the ASGI scope, instead of `environ_key`.                                             |
 | `domain`    | `None`          | By default, only the host that gave the cookie receives it. A domain shares it with all its subdomains.     |
+| `session_factory` | `AsyncSession` | Callable creating the session, called as `factory(sid, store, new=...)`. The one of the manager is not used. |

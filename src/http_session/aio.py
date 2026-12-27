@@ -8,9 +8,13 @@ import typing as t
 from contextvars import copy_context
 from functools import partial
 from .meta import AsyncStore, Store, SessionData
+from .session import Session
 
 
-__all__ = ['AsyncStore', 'ThreadedStore', 'in_thread', 'uninterrupted']
+__all__ = [
+    'AsyncSession', 'AsyncStore', 'ThreadedStore', 'in_thread',
+    'uninterrupted'
+]
 
 
 T = t.TypeVar('T')
@@ -61,3 +65,49 @@ class ThreadedStore(AsyncStore):
 
     async def flush_expired_sessions(self) -> None:
         await in_thread(self.store.flush_expired_sessions)
+
+
+class AsyncSession(Session):
+    """A session whose store is awaited: once by `load`, before anything else,
+    and once by `persist`. In between, it is used as any other.
+    """
+    store: AsyncStore  # type: ignore[assignment]
+
+    def __init__(self, sid: str, store: AsyncStore, new: bool = False) -> None:
+        super().__init__(sid, store, new=new)  # type: ignore[arg-type]
+
+    async def load(self) -> None:
+        """Read the data, unless it already was.
+        """
+        if self._data is None:
+            self._data = (
+                {} if self.new else await self.store.get(self.sid) or {})
+
+    @property
+    def data(self) -> SessionData:
+        if self._data is None:
+            raise RuntimeError(
+                'The session was not read: use `await session.load()` first.')
+        return self._data
+
+    async def persist(  # type: ignore[override]
+            self, force: bool = False) -> None:
+        if force or self._modified:
+            if self.previous_sid is None:
+                await self._write()
+            else:
+                # If the request is cancelled between the two, the previous
+                # session must not be left behind.
+                await uninterrupted(asyncio.ensure_future(self._write()))
+        elif self.accessed and not self.new:
+            # We are alive, please keep us that way.
+            await self.store.touch(self.sid)
+
+    async def _write(self) -> None:
+        await self.load()  # `save` doesn't need the data to be read.
+        await self.store.set(self.sid, self.data)
+        self._modified = False
+        if self.previous_sid is not None:
+            if await self.store.get(self.previous_sid):
+                await self.store.delete(self.previous_sid)
+            self.previous_sid = None
