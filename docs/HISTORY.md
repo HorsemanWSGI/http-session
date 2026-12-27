@@ -1,5 +1,14 @@
 ## Changelog
 
+### 0.6 (2026-12-27)
+
+- Added `http_session.asgi.SessionMiddleware`, for any ASGI application. It
+  uses an `AsyncStore`, or any other store in threads.
+- `SignedCookieManager` accepts an `AsyncStore`, for this middleware. The WSGI
+  one refuses it, and so does a `Session` that would have to wait for it.
+- `AsyncStore` can be imported from `http_session`.
+- The documentation has examples for Bottle, Flask, Starlette and BlackSheep.
+
 ### 0.5 (2026-12-27)
 
 - **Breaking change**: the cookie is now `HttpOnly` by default, in `cookie` and

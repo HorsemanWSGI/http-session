@@ -55,3 +55,36 @@ class Store(ABC):
     @abstractmethod
     def delete(self, sid: str) -> None:
         raise NotImplementedError
+
+
+class AsyncStore(ABC):
+    """The methods of a `Store`, to be awaited.
+    """
+    TTL: t.Optional[int] = None
+
+    async def touch(self, sid: str) -> None:
+        """Extend the life of a session that was only read.
+        """
+
+    async def flush_expired_sessions(self) -> None:
+        """Remove all the expired sessions.
+        Implement if that makes sense in your store context.
+        """
+        raise NotImplementedError
+
+    async def clear(self, sid: str) -> None:
+        """Empty the session. By default, it is deleted.
+        """
+        await self.delete(sid)
+
+    @abstractmethod
+    async def get(self, sid: str) -> t.Optional[SessionData]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def set(self, sid: str, session: SessionData) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def delete(self, sid: str) -> None:
+        raise NotImplementedError

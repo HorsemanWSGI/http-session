@@ -5,22 +5,20 @@ they are, in threads: see `ThreadedStore`.
 """
 import asyncio
 import typing as t
-from abc import ABC, abstractmethod
 from contextvars import copy_context
 from functools import partial
-from .meta import Store, SessionData
+from .meta import AsyncStore, Store, SessionData
+
+
+__all__ = ['AsyncStore', 'ThreadedStore', 'in_thread', 'uninterrupted']
 
 
 T = t.TypeVar('T')
 
 
-async def in_thread(func: t.Callable[..., T], /, *args: t.Any) -> T:
-    """Call a function that blocks, and always wait for its end.
-    A thread can't be interrupted. With `asyncio.to_thread`, a cancelled
-    request would be over while its session is still being written.
+async def uninterrupted(running: 'asyncio.Future[T]') -> T:
+    """Wait for its end, even when the request is cancelled meanwhile.
     """
-    running = asyncio.get_running_loop().run_in_executor(
-        None, partial(copy_context().run, func, *args))
     try:
         return await asyncio.shield(running)
     except asyncio.CancelledError:
@@ -28,37 +26,13 @@ async def in_thread(func: t.Callable[..., T], /, *args: t.Any) -> T:
         raise
 
 
-class AsyncStore(ABC):
-    """The methods of a `Store`, to be awaited.
+async def in_thread(func: t.Callable[..., T], /, *args: t.Any) -> T:
+    """Call a function that blocks, and always wait for its end.
+    A thread can't be interrupted. With `asyncio.to_thread`, a cancelled
+    request would be over while its session is still being written.
     """
-    TTL: t.Optional[int] = None
-
-    async def touch(self, sid: str) -> None:
-        """Extend the life of a session that was only read.
-        """
-
-    async def flush_expired_sessions(self) -> None:
-        """Remove all the expired sessions.
-        Implement if that makes sense in your store context.
-        """
-        raise NotImplementedError
-
-    async def clear(self, sid: str) -> None:
-        """Empty the session. By default, it is deleted.
-        """
-        await self.delete(sid)
-
-    @abstractmethod
-    async def get(self, sid: str) -> t.Optional[SessionData]:
-        raise NotImplementedError
-
-    @abstractmethod
-    async def set(self, sid: str, session: SessionData) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    async def delete(self, sid: str) -> None:
-        raise NotImplementedError
+    return await uninterrupted(asyncio.get_running_loop().run_in_executor(
+        None, partial(copy_context().run, func, *args)))
 
 
 class ThreadedStore(AsyncStore):

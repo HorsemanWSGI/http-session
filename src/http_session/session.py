@@ -1,6 +1,6 @@
 import uuid
 import typing as t
-from .meta import Store, SessionData
+from .meta import AsyncStore, Store, SessionData
 
 
 class Session(t.Mapping[str, t.Any]):
@@ -15,7 +15,9 @@ class Session(t.Mapping[str, t.Any]):
     # The sid before `renew`, until its data is removed from the store.
     previous_sid: t.Optional[str] = None
 
-    def __init__(self, sid: str, store: Store, new: bool = False) -> None:
+    def __init__(self, sid: str,
+                 store: t.Union[Store, AsyncStore],
+                 new: bool = False) -> None:
         self.sid = sid
         self.store = store
         self.new = new  # boolean : this is a new session.
@@ -51,13 +53,22 @@ class Session(t.Mapping[str, t.Any]):
         return self.data.get(key, default)
 
     @property
+    def _sync_store(self) -> Store:
+        if isinstance(self.store, AsyncStore):
+            # Otherwise, it would silently be neither read nor written.
+            raise TypeError(
+                f'{type(self.store).__name__} is async: the session is read '
+                'and persisted by `http_session.asgi.SessionMiddleware`.')
+        return self.store
+
+    @property
     def data(self) -> SessionData:
         if self._data is None:
             if self.new:
                 self._data = {}
             else:
                 # an empty data is returned if it's expired.
-                self._data = self.store.get(self.sid) or {}
+                self._data = self._sync_store.get(self.sid) or {}
         return self._data
 
     @property
@@ -92,18 +103,19 @@ class Session(t.Mapping[str, t.Any]):
 
     def persist(self, force: bool = False) -> None:
         if force or (not force and self._modified):
-            self.store.set(self.sid, self.data)
+            store = self._sync_store
+            store.set(self.sid, self.data)
             self._modified = False
             if self.previous_sid is not None:
                 # Only now: if `set` fails, the previous session still exists.
                 # Some stores fail to delete what they don't have, and `get`
                 # gives either `None` or an empty mapping for it.
-                if self.store.get(self.previous_sid):
-                    self.store.delete(self.previous_sid)
+                if store.get(self.previous_sid):
+                    store.delete(self.previous_sid)
                 self.previous_sid = None
         elif self.accessed and not self.new:
             # We are alive, please keep us that way.
-            self.store.touch(self.sid)
+            self._sync_store.touch(self.sid)
 
     def clear(self) -> None:
         self.data.clear()

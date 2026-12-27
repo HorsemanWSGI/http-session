@@ -8,7 +8,7 @@ from enum import Enum
 from biscuits import parse, Cookie  # type: ignore[import-not-found]
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from .meta import Store
+from .meta import AsyncStore, Store
 from .session import Session, SessionFactory
 
 
@@ -37,7 +37,7 @@ class SameSite(Enum):
 class SignedCookieManager:
 
     def __init__(self,
-                 store: Store,
+                 store: t.Union[Store, AsyncStore],
                  secret: str,
                  salt: t.Optional[str] = None,
                  digest: str = HashAlgorithm.sha1.name,  # type: ignore[attr-defined]
@@ -140,6 +140,9 @@ class SignedCookieManager:
                    secure: bool = True,
                    samesite: t.Union[SameSite, str] = SameSite.lax,
                    httponly: bool = True) -> WSGIApp:
+        if isinstance(self.store, AsyncStore):
+            raise TypeError(
+                'A WSGI application needs a `Store`, not an `AsyncStore`.')
 
         @wraps(app)
         def session_wrapper(

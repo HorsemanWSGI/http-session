@@ -104,9 +104,10 @@ is loaded from the store on first access.
 
 ## With a framework
 
-The middleware wraps any WSGI application. The examples below keep the
-sessions in files, with `pip install http_session_file`. They are complete:
-only the check of the password is left out.
+The middleware of the manager wraps any WSGI application, and there is one for
+[ASGI](#with-an-asgi-framework). The examples below keep the sessions in files,
+with `pip install http_session_file`. They are complete: only the check of the
+password is left out.
 
 `secure=False` is for a local test over plain HTTP. Remove it in production,
 where the site is served over HTTPS. The cookie is `HttpOnly` by default.
@@ -211,6 +212,118 @@ browser. Both work side by side, since the cookie of `http_session` is named
 `sid`. What relies on `flask.session`, such as `flash`, still uses it, and
 still needs a `SECRET_KEY`.
 
+### With an ASGI framework
+
+`http_session.asgi.SessionMiddleware` does the same for any ASGI application.
+The session is in the `scope` of the request:
+
+- It is read before the application is called: there is nothing to await in a
+  view.
+- It is saved when the response starts. As with WSGI, later changes are lost.
+- The store is an `AsyncStore`, such as the `AsyncRedisStore` of
+  `http_session_redis`, or any other `Store`, which is then used in threads.
+- The session of a WebSocket can only be read: its changes are not saved.
+- The event loop must be the one of `asyncio`.
+
+FastAPI works as Starlette does. Sanic needs an ASGI server, such as `granian`
+or `uvicorn`: its own server, the one of `app.run()`, doesn't use ASGI. The
+session is then in `request.transport.scope['httpsession']`.
+
+### With Starlette
+
+```python
+from pathlib import Path
+from http_session import SignedCookieManager
+from http_session.asgi import SessionMiddleware
+from http_session_file import FileStore
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.responses import JSONResponse, RedirectResponse
+from starlette.routing import Route
+
+
+async def index(request):
+    user = request.scope['httpsession'].get('user')
+    return JSONResponse({'user': user})
+
+
+async def login(request):
+    data = await request.json()
+    # Check the password here.
+    session = request.scope['httpsession']
+    session['user'] = data['user']
+    session.renew()
+    return RedirectResponse('/', status_code=303)
+
+
+async def logout(request):
+    session = request.scope['httpsession']
+    session.clear()
+    session.renew()
+    return RedirectResponse('/', status_code=303)
+
+
+manager = SignedCookieManager(
+    FileStore(Path('sessions'), 3600), TTL=3600,
+    secret='change me', salt='change me too')
+
+app = Starlette(
+    routes=[
+        Route('/', index),
+        Route('/login', login, methods=['POST']),
+        Route('/logout', logout, methods=['POST']),
+    ],
+    middleware=[Middleware(SessionMiddleware, manager=manager, secure=False)],
+)
+```
+
+With `scope_key='session'`, `request.session` gives the session too. It
+replaces the `SessionMiddleware` of Starlette, which keeps the data in the
+cookie: don't use both with this key.
+
+### With BlackSheep
+
+```python
+from pathlib import Path
+from blacksheep import Application, get, json, post, see_other
+from http_session import SignedCookieManager
+from http_session.asgi import SessionMiddleware
+from http_session_file import FileStore
+
+app = Application()
+
+
+@get('/')
+async def index(request):
+    return json({'user': request.scope['httpsession'].get('user')})
+
+
+@post('/login')
+async def login(request):
+    data = await request.json()
+    # Check the password here.
+    session = request.scope['httpsession']
+    session['user'] = data['user']
+    session.renew()
+    return see_other('/')
+
+
+@post('/logout')
+async def logout(request):
+    session = request.scope['httpsession']
+    session.clear()
+    session.renew()
+    return see_other('/')
+
+
+manager = SignedCookieManager(
+    FileStore(Path('sessions'), 3600), TTL=3600,
+    secret='change me', salt='change me too')
+application = SessionMiddleware(app, manager, secure=False)
+```
+
+Give `application` to the server, and not `app`.
+
 ## Writing a store
 
 | Method                     | Role                                                                                  |
@@ -244,7 +357,7 @@ as strings.
 
 ### In an event loop
 
-`http_session.aio.AsyncStore` is the base of the stores that are async. It has
+`http_session.AsyncStore` is the base of the stores that are async. It has
 the methods of `Store`, to be awaited: `get`, `set` and `delete` are required.
 `http_session_redis` provides one.
 
@@ -261,8 +374,8 @@ The store must accept calls from several threads. They are those of
 `asyncio.to_thread`, but a cancelled call still waits for its thread: a request
 is never over while its session is being written.
 
-`Session` and the WSGI middleware only use a `Store`. With an `AsyncStore`,
-loading and saving the session is up to the framework.
+[The ASGI middleware](#with-an-asgi-framework) uses both. `Session` alone and
+the WSGI middleware refuse an `AsyncStore`: they can't wait for it.
 
 ## Options
 
@@ -284,3 +397,11 @@ loading and saving the session is up to the framework.
 | `secure`      | `True`          | Send the cookie over HTTPS only.                                  |
 | `samesite`    | `'Lax'`         | `'Lax'`, `'Strict'` or `'None'`. `'None'` requires `secure=True`. |
 | `httponly`    | `True`          | Hide the cookie from JavaScript.                                  |
+
+`http_session.asgi.SessionMiddleware(app, manager, ...)` has the same options,
+but two:
+
+| Option      | Default         | Description                                                                                                 |
+| ----------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `scope_key` | `'httpsession'` | Key of the session in the ASGI scope, instead of `environ_key`.                                             |
+| `domain`    | `None`          | By default, only the host that gave the cookie receives it. A domain shares it with all its subdomains.     |
